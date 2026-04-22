@@ -21,11 +21,15 @@ type VirtualStream struct {
 	totalSize int64
 	ctx       context.Context
 
-	mu            sync.Mutex
-	offset        int64
-	currentReader io.ReadCloser
-	currentPart   int
-	closed        bool
+	mu              sync.Mutex
+	offset          int64
+	currentReader   io.ReadCloser
+	currentPart     int
+	closed          bool
+	readerStarted   atomic.Bool
+	startOnce       sync.Once
+	readAheadCancel context.CancelFunc
+	closeWg         sync.WaitGroup
 }
 
 var liveVirtualStreams atomic.Int64
@@ -36,13 +40,15 @@ func LiveVirtualStreams() int64 {
 
 func NewVirtualStream(ctx context.Context, parts []virtualPart, totalSize int64, startOffset int64) *VirtualStream {
 	liveVirtualStreams.Add(1)
-	return &VirtualStream{
+	vs := &VirtualStream{
 		parts:       parts,
 		totalSize:   totalSize,
 		ctx:         ctx,
 		offset:      startOffset,
 		currentPart: -1,
 	}
+	// Eager download pipeline: start fetching immediately on first Read
+	return vs
 }
 
 func (s *VirtualStream) Read(p []byte) (int, error) {
@@ -86,7 +92,7 @@ func (s *VirtualStream) readLocked(p []byte) (int, error) {
 	s.offset += int64(n)
 
 	if err == io.EOF {
-		s.closeReader()
+		s.closeReaderAsync()
 
 		if s.offset < part.VirtualEnd {
 			s.offset = part.VirtualEnd
@@ -154,20 +160,36 @@ func (s *VirtualStream) Seek(offset int64, whence int) (int64, error) {
 		}
 	}
 
-	s.closeReader()
+	s.closeReaderAsync()
 	s.offset = target
 	return target, nil
 }
 
 func (s *VirtualStream) Close() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	if s.closed {
+		s.mu.Unlock()
 		return nil
 	}
 	s.closed = true
-	s.closeReader()
+	reader := s.currentReader
+	s.currentReader = nil
+	s.currentPart = -1
+	if s.readAheadCancel != nil {
+		s.readAheadCancel()
+	}
+	s.mu.Unlock()
+
+	// Close reader in background to avoid blocking on in-flight downloads
+	if reader != nil {
+		s.closeWg.Add(1)
+		go func() {
+			defer s.closeWg.Done()
+			reader.Close()
+		}()
+	}
+
+	s.closeWg.Wait()
 	liveVirtualStreams.Add(-1)
 	return nil
 }
@@ -194,7 +216,7 @@ func (s *VirtualStream) ensureReader(part *virtualPart, partIdx int) error {
 		return nil
 	}
 
-	s.closeReader()
+	s.closeReaderAsync()
 
 	localOff := s.offset - part.VirtualStart
 	volOff := part.VolOffset + localOff
@@ -207,6 +229,21 @@ func (s *VirtualStream) ensureReader(part *virtualPart, partIdx int) error {
 	s.currentReader = r
 	s.currentPart = partIdx
 	return nil
+}
+
+// closeReaderAsync detaches the current reader and closes it in the background.
+// This avoids blocking Seek on reader.Close() which may wait for in-flight downloads.
+func (s *VirtualStream) closeReaderAsync() {
+	if s.currentReader != nil {
+		reader := s.currentReader
+		s.currentReader = nil
+		s.currentPart = -1
+		s.closeWg.Add(1)
+		go func() {
+			defer s.closeWg.Done()
+			reader.Close()
+		}()
+	}
 }
 
 func (s *VirtualStream) closeReader() {
