@@ -1,12 +1,69 @@
-streamnzb.exe
-streamnzb.exe~
-.env
-.git
-dist/
-config.json
-pkg/server/web/static
-state.json
+```
+# Compiled and build artifacts
+*.o
+*.obj
+*.out
+
+# Dependencies
+vendor/
+
+# Logs and temp files
 *.log
-.augment
-streamnzb.db*
-releasepipeline
+*.tmp
+*.swp
+
+# Editors
+.vscode/
+.idea/
+
+# Coverage
+coverage/
+htmlcov/
+.coverage
+
+# Environment
+.env
+.env.local
+*.env.*
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+*.egg-info/
+.eggs/
+
+# Go
+*.a
+*.o
+*.so
+*.test
+*.prof
+cover.out
+go.mod
+go.sum
+
+# Build directories
+build/
+dist/
+target/
+bin/
+tmp/
+temp/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Cache directories
+.cache/
+.mypy_cache/
+.pytest_cache/
+.gradle/
+node_modules/
+```
