@@ -1,6 +1,6 @@
 module streamnzb
 
-go 1.25.6
+go 1.19
 
 require (
 	github.com/MunifTanjim/go-ptt v0.14.1
